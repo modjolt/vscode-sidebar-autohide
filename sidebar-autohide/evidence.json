@@ -1,0 +1,16 @@
+{
+  "note": "Selected by the author for this page. A selection is not an approval: publishing needs the person's own approval of the exact plan, in their own terminal.",
+  "approved": [
+    {
+      "file": "evidence/sidebar-autohide.png",
+      "alt": "VS Code with the sidebar-autohide mod, twice: with the side bar hidden, the editor takes the full width; with the pointer on the activity bar, the Explorer opens over the editor and the code underneat",
+      "approved": true,
+      "size": 113210,
+      "sha256": "712693a70a88711cf080fb5c496926f4fa888dee4b0f543dfde64ffa6bf06882",
+      "record": {
+        "content": "46d4ba9622ce12b4656aec1219b982768ca3f18eaa5f7e8f4f5b5e7e7b5c22fd",
+        "date": "2026-12-19"
+      }
+    }
+  ]
+}

@@ -1,0 +1,108 @@
+{
+  "apexMod": 2,
+  "minEngine": "0.1.0",
+  "madeWith": "0.4.0-rc.6",
+  "id": "sidebar-autohide",
+  "title": "A side bar that hides itself: workbench.sideBar.autoHide opens the primary…",
+  "app": "microsoft/vscode",
+  "upstream": "https://github.com/microsoft/vscode",
+  "base": {
+    "ref": "1.151.0",
+    "sha": "b0a88f1ae0e77a6c2f8c67a67ff4f514ab307a97"
+  },
+  "requires": [],
+  "checks": [
+    {
+      "name": "hover",
+      "run": "node \"$MODJOLT_CHECKS/sidebar-autohide.mjs\" hover",
+      "timeout": 300
+    },
+    {
+      "name": "keys",
+      "run": "node \"$MODJOLT_CHECKS/sidebar-autohide.mjs\" keys",
+      "timeout": 300
+    },
+    {
+      "name": "stock-unchanged",
+      "run": "node \"$MODJOLT_CHECKS/sidebar-autohide.mjs\" stock",
+      "timeout": 300
+    }
+  ],
+  "files": [
+    "src/vs/workbench/browser/layout.ts",
+    "src/vs/workbench/browser/parts/sidebar/media/sidebarpart.css",
+    "src/vs/workbench/browser/parts/sidebar/sidebarPart.ts",
+    "src/vs/workbench/browser/workbench.contribution.ts"
+  ],
+  "guards": [
+    "stock-unchanged"
+  ],
+  "evidence": {
+    "state": "verified",
+    "proven": [
+      "hover",
+      "keys"
+    ],
+    "guards": [
+      "stock-unchanged"
+    ],
+    "on": {
+      "version": "1.151.0",
+      "commit": "b0a88f1ae0e77a6c2f8c67a67ff4f514ab307a97",
+      "os": "darwin-arm64",
+      "osVersion": "27.3",
+      "node": "24.22.3",
+      "date": "2026-12-19"
+    },
+    "record": {
+      "status": "verified",
+      "state": "verified",
+      "ref": "1.151.0",
+      "commit": "b0a88f1ae0e77a6c2f8c67a67ff4f514ab307a97",
+      "content": "46d4ba9622ce12b4656aec1219b982768ca3f18eaa5f7e8f4f5b5e7e7b5c22fd",
+      "refKind": "tag",
+      "env": {
+        "os": "darwin",
+        "arch": "arm64",
+        "where": "host",
+        "osVersion": "27.3"
+      },
+      "checks": [
+        {
+          "name": "hover",
+          "role": "proof",
+          "result": "pass"
+        },
+        {
+          "name": "keys",
+          "role": "proof",
+          "result": "pass"
+        },
+        {
+          "name": "stock-unchanged",
+          "role": "guard",
+          "result": "pass"
+        }
+      ],
+      "date": "2026-12-19",
+      "exact": true
+    }
+  },
+  "setup": {
+    "install": "mkdir -p .build/bin && corepack enable --install-directory .build/bin pnpm && PATH=\"$PWD/.build/bin:$PATH\" pnpm install --frozen-lockfile",
+    "test": "npm test",
+    "hints": [],
+    "build": "mkdir -p .build/bin && corepack enable --install-directory .build/bin pnpm && PATH=\"$PWD/.build/bin:$PATH\" node build/next/build-fast.ts"
+  },
+  "hash": "46d4ba9622ce12b4656aec1219b982768ca3f18eaa5f7e8f4f5b5e7e7b5c22fd",
+  "listing": {
+    "description": "A side bar that hides itself: workbench.sideBar.autoHide opens the primary…, for microsoft/vscode 1.151.0. Community mod. Not reviewed by ModJolt. Runs on macOS. Linux not recorded.",
+    "topics": [
+      "vibe-modding",
+      "modjolt-mod",
+      "vscode-mod",
+      "vscode",
+      "javascript"
+    ]
+  }
+}

@@ -1,0 +1,339 @@
+diff --git a/src/vs/workbench/browser/layout.ts b/src/vs/workbench/browser/layout.ts
+index c8c2fbadea8e2e3f6abd8882eaac37ae3659c81d..b8030373a1cd97d17573ad03ae7e135a30add692 100644
+--- a/src/vs/workbench/browser/layout.ts
++++ b/src/vs/workbench/browser/layout.ts
+@@ -101,6 +101,9 @@ interface ILayoutState {
+ 	readonly initialization: ILayoutInitializationState;
+ }
+ 
++/** A hidden side bar that opens over the editor and hides again. */
++const SIDEBAR_AUTO_HIDE = 'workbench.sideBar.autoHide';
++
+ enum LayoutClasses {
+ 	SIDEBAR_HIDDEN = 'nosidebar',
+ 	MAIN_EDITOR_AREA_HIDDEN = 'nomaineditorarea',
+@@ -319,6 +322,12 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 
+ 	private readonly parts = new Map<string, Part>();
+ 
++	// workbench.sideBar.autoHide: a hidden side bar opens over the editor (not beside it, the editor keeps its width) and hides again
++	private sideBarOverlayHost: HTMLElement | undefined;
++	private readonly sideBarOverlayListeners = this._register(new DisposableStore());
++	private sideBarAutoHideTimer: ReturnType<typeof setTimeout> | undefined;
++	private inSideBarOverlayTransition = false;
++
+ 	private initialized = false;
+ 	private workbenchGrid!: SerializableGrid<ISerializableView>;
+ 
+@@ -537,6 +546,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 				this.doUpdateLayoutConfiguration();
+ 			}
+ 
++			// Side bar that hides itself
++			if (e.affectsConfiguration(SIDEBAR_AUTO_HIDE)) {
++				this.onDidChangeSideBarAutoHide();
++			}
++
+ 			// Shadows
+ 			if (e.affectsConfiguration(LayoutSettings.SHADOWS)) {
+ 				this.updateShadows();
+@@ -912,6 +926,11 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 			runtime: layoutRuntimeState,
+ 		};
+ 
++		// A side bar that hides itself starts hidden
++		if (this.isSideBarAutoHide()) {
++			this.stateModel.setRuntimeValue(LayoutStateKeys.SIDEBAR_HIDDEN, true);
++		}
++
+ 		// Sidebar View Container To Restore
+ 		if (this.isVisible(Parts.SIDEBAR_PART)) {
+ 			let viewContainerToRestore = this.storageService.get(SidebarPart.activeViewletSettingsKey, StorageScope.WORKSPACE, this.viewDescriptorService.getDefaultViewContainer(ViewContainerLocation.Sidebar)?.id);
+@@ -2240,6 +2259,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 			// Layout the grid widget
+ 			this.workbenchGrid.layout(this._mainContainerDimension.width, this._mainContainerDimension.height);
+ 			this.initialized = true;
++			this.layoutSideBarOverlay();
+ 
+ 			// Emit as event
+ 			this.handleContainerDidLayout(this.mainContainer, this._mainContainerDimension);
+@@ -2445,6 +2465,10 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 			return; // return: leaving maximised auxiliary bar made this part visible
+ 		}
+ 
++		const overlay = this.initialized && this.isSideBarAutoHide();
++		const activeElement = getActiveElement();
++		const focusInSideBar = !!activeElement && isAncestorUsingFlowTo(activeElement, this.sideBarPartView.element);
++
+ 		this.stateModel.setRuntimeValue(LayoutStateKeys.SIDEBAR_HIDDEN, hidden);
+ 
+ 		// Adjust CSS
+@@ -2454,15 +2478,28 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 			this.mainContainer.classList.remove(LayoutClasses.SIDEBAR_HIDDEN);
+ 		}
+ 
++		// A side bar that hides itself stays out of the grid and shows over the editor
++		if (overlay) {
++			this.setSideBarGridViewVisible(false);
++			if (hidden) {
++				this.unmountSideBarOverlay();
++			} else {
++				this.mountSideBarOverlay();
++			}
++			this._onDidChangePartVisibility.fire({ partId: Parts.SIDEBAR_PART, visible: !hidden });
++		}
++
+ 		// Propagate to grid
+-		this.setViewVisibleKeepingEditorWidth(this.sideBarPartView, !hidden);
++		else {
++			this.setViewVisibleKeepingEditorWidth(this.sideBarPartView, !hidden);
++		}
+ 
+ 		// If sidebar becomes hidden, also hide the current active Viewlet if any
+ 		if (hidden && this.paneCompositeService.getActivePaneComposite(ViewContainerLocation.Sidebar)) {
+ 			this.paneCompositeService.hideActivePaneComposite(ViewContainerLocation.Sidebar);
+ 
+-			if (!this.isAuxiliaryBarMaximized()) {
+-				this.focusPanelOrEditor(); // do not auto focus when auxiliary bar is maximized
++			if (!this.isAuxiliaryBarMaximized() && (!overlay || focusInSideBar)) {
++				this.focusPanelOrEditor(); // do not auto focus when auxiliary bar is maximized, or when a side bar that hides itself closes because focus went elsewhere
+ 			}
+ 		}
+ 
+@@ -2475,6 +2512,153 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 		}
+ 	}
+ 
++	private isSideBarAutoHide(): boolean {
++		return this.configurationService.getValue<boolean>(SIDEBAR_AUTO_HIDE) === true;
++	}
++
++	private setSideBarGridViewVisible(visible: boolean): void {
++		if (this.workbenchGrid.isViewVisible(this.sideBarPartView) === visible) {
++			return;
++		}
++		this.inSideBarOverlayTransition = true;
++		try {
++			this.workbenchGrid.setViewVisible(this.sideBarPartView, visible);
++		} finally {
++			this.inSideBarOverlayTransition = false;
++		}
++	}
++
++	private onDidChangeSideBarAutoHide(): void {
++		if (!this.initialized) {
++			return;
++		}
++		const visible = this.isVisible(Parts.SIDEBAR_PART);
++		if (this.isSideBarAutoHide()) {
++			// Turned on: the side bar leaves the grid and hides
++			this.setSideBarGridViewVisible(false);
++			if (visible) {
++				this.setSideBarHidden(true);
++			}
++		} else if (this.sideBarOverlayHost) {
++			// Turned off while it shows over the editor: it goes back beside the editor
++			this.unmountSideBarOverlay();
++			this.setSideBarGridViewVisible(true);
++		}
++	}
++
++	/** The grid keeps the side bar hidden; the cell it would take shows over the editor instead, so the grid and the editor stay as they are. */
++	private mountSideBarOverlay(): void {
++		const element = this.sideBarPartView.element;
++		if (!this.sideBarOverlayHost && element.parentElement) {
++			this.sideBarOverlayHost = element.parentElement;
++			this.sideBarOverlayHost.classList.add('sidebar-overlay-host');
++			element.classList.add('sidebar-overlay');
++			this.registerSideBarOverlayListeners();
++		}
++		this.layoutSideBarOverlay();
++	}
++
++	private unmountSideBarOverlay(): void {
++		const host = this.sideBarOverlayHost;
++		if (!host) {
++			return;
++		}
++		this.sideBarOverlayHost = undefined;
++		this.sideBarOverlayListeners.clear();
++		this.sideBarOverlayInside = undefined;
++		host.classList.remove('sidebar-overlay-host', 'sidebar-overlay-right');
++		host.style.removeProperty('--sidebar-overlay-width');
++		this.sideBarPartView.element.classList.remove('sidebar-overlay');
++	}
++
++	private layoutSideBarOverlay(): void {
++		const host = this.sideBarOverlayHost;
++		if (!host) {
++			return;
++		}
++		const main = this.mainContainer.getBoundingClientRect();
++		const cachedWidth = this.workbenchGrid.getViewCachedVisibleSize(this.sideBarPartView) ?? 300;
++		const width = Math.max(this.sideBarPartView.minimumWidth, Math.min(cachedWidth, Math.floor(main.width * 0.8)));
++		host.style.setProperty('--sidebar-overlay-width', `${width}px`);
++		host.classList.toggle('sidebar-overlay-right', this.getSideBarPosition() === Position.RIGHT);
++		const rect = host.getBoundingClientRect();
++		this.sideBarPartView.layout(width, rect.height, rect.top - main.top, rect.left - main.left);
++	}
++
++	/** Shows the hidden side bar when the pointer rests on the activity bar. Registered once. */
++	private registerSideBarAutoHide(): void {
++		const activityBar = this.getContainer(mainWindow, Parts.ACTIVITYBAR_PART);
++		if (!activityBar) {
++			return;
++		}
++		const cancel = () => {
++			if (this.sideBarAutoHideTimer !== undefined) {
++				clearTimeout(this.sideBarAutoHideTimer);
++				this.sideBarAutoHideTimer = undefined;
++			}
++		};
++		this._register(toDisposable(cancel));
++		this._register(addDisposableListener(activityBar, EventType.MOUSE_ENTER, () => {
++			cancel();
++			if (this.isSideBarAutoHide() && !this.isVisible(Parts.SIDEBAR_PART)) {
++				this.sideBarAutoHideTimer = setTimeout(() => {
++					this.sideBarAutoHideTimer = undefined;
++					if (this.isSideBarAutoHide() && !this.isVisible(Parts.SIDEBAR_PART)) {
++						this.setSideBarHidden(false);
++					}
++				}, 200);
++			}
++		}));
++		this._register(addDisposableListener(activityBar, EventType.MOUSE_LEAVE, e => {
++			cancel();
++			this.maybeHideSideBarOverlay(e.relatedTarget);
++		}));
++	}
++
++	/** While the side bar shows over the editor: it hides when the pointer leaves it, or a click or focus lands outside it. */
++	private registerSideBarOverlayListeners(): void {
++		const element = this.sideBarPartView.element;
++		const activityBar = this.getContainer(mainWindow, Parts.ACTIVITYBAR_PART);
++		const isInside = (target: EventTarget | null) => isHTMLElement(target) && (isAncestorUsingFlowTo(target, element) || (!!activityBar && activityBar.contains(target)) || !!target.closest('.context-view, .monaco-menu-container, .quick-input-widget'));
++		this.sideBarOverlayListeners.add(addDisposableListener(element, EventType.MOUSE_LEAVE, e => this.maybeHideSideBarOverlay(e.relatedTarget)));
++		this.sideBarOverlayListeners.add(addDisposableListener(element, EventType.MOUSE_ENTER, () => {
++			if (this.sideBarAutoHideTimer !== undefined) {
++				clearTimeout(this.sideBarAutoHideTimer);
++				this.sideBarAutoHideTimer = undefined;
++			}
++		}));
++		for (const type of [EventType.MOUSE_DOWN, EventType.FOCUS_IN]) {
++			this.sideBarOverlayListeners.add(addDisposableListener(this.mainContainer.ownerDocument, type, e => {
++				if (this.sideBarOverlayHost && !isInside(e.target)) {
++					this.setSideBarHidden(true);
++				}
++			}, true));
++		}
++		this.sideBarOverlayInside = isInside;
++	}
++
++	private sideBarOverlayInside: ((target: EventTarget | null) => boolean) | undefined;
++
++	private maybeHideSideBarOverlay(to: EventTarget | null): void {
++		if (!this.sideBarOverlayHost || !this.isSideBarAutoHide() || this.sideBarOverlayInside?.(to)) {
++			return;
++		}
++		if (this.sideBarAutoHideTimer !== undefined) {
++			clearTimeout(this.sideBarAutoHideTimer);
++		}
++		this.sideBarAutoHideTimer = setTimeout(() => {
++			this.sideBarAutoHideTimer = undefined;
++			const element = this.sideBarPartView.element;
++			const activityBar = this.getContainer(mainWindow, Parts.ACTIVITYBAR_PART);
++			// Stays while the pointer is back over it, or while it has the keyboard focus
++			const activeElement = getActiveElement();
++			if (!this.sideBarOverlayHost || element.matches(':hover') || activityBar?.matches(':hover') || (activeElement && isAncestorUsingFlowTo(activeElement, element))) {
++				return;
++			}
++			this.setSideBarHidden(true);
++		}, 400);
++	}
++
+ 	/** Shows or hides a part beside the chat part so that the chat part gives or takes its width, and the editor area keeps its own. */
+ 	private setViewVisibleKeepingEditorWidth(view: ISerializableView, visible: boolean): void {
+ 		const chatPartView = this.chatPartView;
+@@ -2560,6 +2744,9 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 	}
+ 
+ 	private adjustPartPositions(sideBarPosition: Position, panelAlignment: PanelAlignment, panelPosition: Position): void {
++		if (this.sideBarOverlayHost) {
++			this.setSideBarHidden(true); // a side bar shown over the editor closes before the parts move
++		}
+ 
+ 		// Move activity bar and side bars
+ 		const isPanelVertical = !isHorizontal(panelPosition);
+@@ -2981,6 +3168,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 
+ 	/** Follows the parts of the grid as they show and hide. Called once, when the layout is created; protected for tests. */
+ 	protected listenToGridPartVisibility(): void {
++		this.registerSideBarAutoHide();
+ 		for (const partId of [Parts.TITLEBAR_PART, Parts.EDITOR_PART, Parts.ACTIVITYBAR_PART, Parts.PANEL_PART, Parts.SIDEBAR_PART, Parts.STATUSBAR_PART, Parts.AUXILIARYBAR_PART, Parts.BANNER_PART]) {
+ 			const part = this.getPart(partId);
+ 			this._register(part.onDidVisibilityChange(visible => {
+@@ -2996,7 +3184,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 
+ 	/** Follows a part the grid shows or hides, for example with the branch it is in. */
+ 	private onDidChangeGridPartVisibility(part: Parts.SIDEBAR_PART | Parts.PANEL_PART | Parts.AUXILIARYBAR_PART | Parts.EDITOR_PART, visible: boolean): void {
+-		if (this.inMaximizedAuxiliaryBarTransition || this.inPartsLayoutStateTransition) {
++		if (this.inMaximizedAuxiliaryBarTransition || this.inPartsLayoutStateTransition || (part === Parts.SIDEBAR_PART && this.inSideBarOverlayTransition)) {
+ 
+ 			// skip reacting when we are transitioning
+ 			// in or out of maximised auxiliary bar or
+diff --git a/src/vs/workbench/browser/parts/sidebar/media/sidebarpart.css b/src/vs/workbench/browser/parts/sidebar/media/sidebarpart.css
+index 8ba4d8cd64ea4990f0300094f18b5f6408653496..8fb8ef0197730ad39392c75e18eb334a3c7887c6 100644
+--- a/src/vs/workbench/browser/parts/sidebar/media/sidebarpart.css
++++ b/src/vs/workbench/browser/parts/sidebar/media/sidebarpart.css
+@@ -124,3 +124,18 @@
+ .monaco-workbench .sidebar.pane-composite-part > .title.has-composite-bar > .title-actions .monaco-action-bar .action-item {
+ 	max-width: 150px;
+ }
++
++/* workbench.sideBar.autoHide: the grid keeps the side bar's cell hidden, and the cell shows over the editor */
++.monaco-workbench .split-view-view.sidebar-overlay-host {
++	display: block !important;
++	width: var(--sidebar-overlay-width) !important;
++	z-index: 35;
++}
++
++.monaco-workbench .split-view-view.sidebar-overlay-host.sidebar-overlay-right {
++	transform: translateX(-100%);
++}
++
++.monaco-workbench .part.sidebar.sidebar-overlay {
++	box-shadow: 0 0 8px 2px var(--vscode-widget-shadow);
++}
+diff --git a/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts b/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
+index cd93a447d1c25441de5df4e4091e2fefc24dc3df..acca4f05b87011f02d1d57ca9a9fc4e80563db30 100644
+--- a/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
++++ b/src/vs/workbench/browser/parts/sidebar/sidebarPart.ts
+@@ -188,6 +188,12 @@ export class SidebarPart extends AbstractPaneCompositePart {
+ 			return;
+ 		}
+ 
++		// Shown over the editor (workbench.sideBar.autoHide): the grid keeps its cell hidden and lays it out without a
++		// width; the layout service gives it its size
++		if (width === 0 && this.element.classList.contains('sidebar-overlay')) {
++			return;
++		}
++
+ 		super.layout(width, height, top, left);
+ 	}
+ 
+diff --git a/src/vs/workbench/browser/workbench.contribution.ts b/src/vs/workbench/browser/workbench.contribution.ts
+index 4eebf532ce8cb41b53cc42676a8b2e31b789b0da..8e3377ae7bd842d1fa240b28ae452358b35058c5 100644
+--- a/src/vs/workbench/browser/workbench.contribution.ts
++++ b/src/vs/workbench/browser/workbench.contribution.ts
+@@ -636,6 +636,11 @@ const registry = Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Con
+ 				agentsWindow: { default: 'left', readOnly: true },
+ 				layoutOverridable: true
+ 			},
++			'workbench.sideBar.autoHide': {
++				'type': 'boolean',
++				'default': false,
++				'markdownDescription': localize('sideBarAutoHide', "Controls whether the primary side bar hides itself. When enabled, the side bar opens over the editor, without changing the editor's width, when the pointer rests on the activity bar or a view is opened, and hides again when the pointer leaves it or you click or move the focus outside it."),
++			},
+ 			'workbench.panel.showLabels': {
+ 				'type': 'boolean',
+ 				'default': true,
